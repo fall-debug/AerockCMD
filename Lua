@@ -1,0 +1,890 @@
+--[[
+    ================================================================
+    AEROCK COMMAND v1.0 (AerockCMD) [ALL-IN-ONE DEFENSE & RECON HUB]
+    Ecosystem : AEROCK PROJECT // PP7 x ROCKYLAB x CORALPROTECT
+    Author    : fall-debug (Solo Dev)
+    Modules   : Terminal Protect + PanicCommand + Recon + Ghost + Server
+    ================================================================
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local TeleportService = game:GetService("TeleportService")
+
+local LocalPlayer = Players.LocalPlayer
+local Prefix = ";"
+
+-- ================================================================
+-- 1. STATE TERPUSAT SEMUA MODUL (PP7 + CORAL + PANIC + RECON)
+-- ================================================================
+local State = {
+    -- Proteksi Utama
+    AntiFling = true,
+    AntiVoid = true,
+    AntiAttach = true,
+    AntiSit = true,
+    AntiFreeze = true,
+
+    -- Panic & Evakuasi
+    PanicActive = false,
+    SavedCFrame = nil,
+    FallbackCFrame = nil,
+    LastAttacker = "Tidak diketahui",
+    AlertPulse = 0,
+    ThreatsBlocked = 0,
+
+    -- Recon & Stealth
+    AutoScan = false,
+    XrayEnabled = false,
+    GhostMode = false,
+    Noclip = false,
+    SpectatingPlayer = nil
+}
+
+local Whitelist = {}
+local Blacklist = {}
+local AlertedScripters = {}
+local Highlights = {}
+
+-- Daftar Command Lengkap untuk Help & Auto-Complete
+local CommandList = {
+    -- [SYSTEM & HELP]
+    {cmd = ";help",       cat = "SYS", desc = "Tampilkan semua daftar command"},
+    {cmd = ";status",     cat = "SYS", desc = "Cek status seluruh modul aktif"},
+    {cmd = ";clear",      cat = "SYS", desc = "Bersihkan layar log terminal"},
+
+    -- [PROTECTION - CORAL & PP7]
+    {cmd = ";protect",    cat = "DEF", desc = "Nyalakan/matikan semua proteksi (;protect on/off)"},
+    {cmd = ";antifling",  cat = "DEF", desc = "Toggle Anti-Fling (blokir lemparan fisika)"},
+    {cmd = ";antivoid",   cat = "DEF", desc = "Toggle Anti-Void (teleport balik saat jatuh)"},
+    {cmd = ";antiattach", cat = "DEF", desc = "Toggle Anti-Attach / Orbit pemain lain"},
+    {cmd = ";antisit",    cat = "DEF", desc = "Toggle Anti-Sit (cegah dipaksa duduk)"},
+    {cmd = ";antifreeze", cat = "DEF", desc = "Toggle Anti-Freeze (cairkan tubuh beku)"},
+
+    -- [PANIC & EVASION]
+    {cmd = ";savepos",    cat = "EMG", desc = "Simpan koordinat titik aman saat ini"},
+    {cmd = ";panic",      cat = "EMG", desc = "Aktifkan mode darurat & evakuasi ke savepos"},
+    {cmd = ";unpanic",    cat = "EMG", desc = "Matikan mode darurat"},
+    {cmd = ";attacker",   cat = "EMG", desc = "Cek penyerang terakhir yang terdeteksi"},
+
+    -- [RECON & INTEL - PP7]
+    {cmd = ";scan",       cat = "RCN", desc = "Pindai scripter di server sekarang"},
+    {cmd = ";autoscan",   cat = "RCN", desc = "Toggle deteksi scripter otomatis real-time"},
+    {cmd = ";xray",       cat = "RCN", desc = "Toggle ESP/Highlight (Merah=Suspect, Hijau=Aman)"},
+    {cmd = ";inspect",    cat = "RCN", desc = "Cek stat lengkap pemain (;inspect nama)"},
+    {cmd = ";spectate",   cat = "RCN", desc = "Intip kamera pemain (;spectate nama)"},
+    {cmd = ";unspectate", cat = "RCN", desc = "Kembalikan kamera ke karakter sendiri"},
+
+    -- [LIST MANAGER]
+    {cmd = ";wl",         cat = "LST", desc = "Tambah teman ke Whitelist (;wl nama)"},
+    {cmd = ";unwl",       cat = "LST", desc = "Hapus dari Whitelist (;unwl nama)"},
+    {cmd = ";bl",         cat = "LST", desc = "Tandai target Blacklist (;bl nama)"},
+    {cmd = ";unbl",       cat = "LST", desc = "Hapus dari Blacklist (;unbl nama)"},
+
+    -- [UTILITY & MOVEMENT - ROCKYLAB]
+    {cmd = ";ghost",      cat = "UTL", desc = "Toggle mode transparan lokal"},
+    {cmd = ";noclip",     cat = "UTL", desc = "Toggle tembus tembok (anti-kurung)"},
+    {cmd = ";ws",         cat = "UTL", desc = "Atur kecepatan lari (;ws 32)"},
+    {cmd = ";jp",         cat = "UTL", desc = "Atur kekuatan lompat (;jp 75)"},
+    {cmd = ";tp",         cat = "UTL", desc = "Teleport ke pemain (;tp nama)"},
+    {cmd = ";rejoin",     cat = "UTL", desc = "Masuk ulang ke server yang sama"}
+}
+
+-- Bersihkan UI lama jika sudah ada
+local GuiParent = (gethui and gethui()) or CoreGui
+if GuiParent:FindFirstChild("AerockCMD_UI") then
+    GuiParent:FindFirstChild("AerockCMD_UI"):Destroy()
+end
+
+-- ================================================================
+-- 2. UI HIGH-CONTRAST TOP-DOCKED + EMERGENCY HUD + QUICK BUTTONS
+-- ================================================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AerockCMD_UI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = GuiParent
+
+-- Vignette Merah Darurat (Saat PANIC Aktif)
+local AlertBorder = Instance.new("Frame")
+AlertBorder.Size = UDim2.new(1, 0, 1, 0)
+AlertBorder.BackgroundColor3 = Color3.fromRGB(255, 0, 30)
+AlertBorder.BackgroundTransparency = 1
+AlertBorder.BorderSizePixel = 0
+AlertBorder.ZIndex = 1
+AlertBorder.Parent = ScreenGui
+
+local BorderStroke = Instance.new("UIStroke", AlertBorder)
+BorderStroke.Color = Color3.fromRGB(255, 25, 45)
+BorderStroke.Thickness = 6
+BorderStroke.Transparency = 1
+
+-- Mini-Pill Status (Saat Konsol Ditutup)
+local MiniPill = Instance.new("TextButton")
+MiniPill.Size = UDim2.new(0, 240, 0, 32)
+MiniPill.Position = UDim2.new(0.5, -120, 0, 8)
+MiniPill.BackgroundColor3 = Color3.fromRGB(10, 14, 14)
+MiniPill.BackgroundTransparency = 0.06
+MiniPill.Text = ">_ AEROCK CMD: SAFE | BLOCKED: 0"
+MiniPill.Font = Enum.Font.GothamBold
+MiniPill.TextSize = 11
+MiniPill.TextColor3 = Color3.fromRGB(0, 255, 175)
+MiniPill.Visible = false
+MiniPill.ZIndex = 10
+MiniPill.Parent = ScreenGui
+Instance.new("UICorner", MiniPill).CornerRadius = UDim.new(1, 0)
+local PillStroke = Instance.new("UIStroke", MiniPill)
+PillStroke.Color = Color3.fromRGB(0, 255, 175)
+PillStroke.Thickness = 1.6
+
+-- Tombol Darurat Cepat di Samping Layar (SAVEPOS & PANIC)
+local SaveBtn = Instance.new("TextButton")
+SaveBtn.Size = UDim2.new(0, 80, 0, 32)
+SaveBtn.Position = UDim2.new(0.03, 0, 0.36, 0)
+SaveBtn.BackgroundColor3 = Color3.fromRGB(12, 24, 20)
+SaveBtn.Text = "SAVEPOS"
+SaveBtn.Font = Enum.Font.GothamBold
+SaveBtn.TextSize = 11
+SaveBtn.TextColor3 = Color3.fromRGB(0, 255, 175)
+SaveBtn.ZIndex = 10
+SaveBtn.Parent = ScreenGui
+Instance.new("UICorner", SaveBtn).CornerRadius = UDim.new(0, 8)
+local SaveStroke = Instance.new("UIStroke", SaveBtn)
+SaveStroke.Color = Color3.fromRGB(0, 255, 175)
+SaveStroke.Thickness = 1.5
+
+local PanicBtn = Instance.new("TextButton")
+PanicBtn.Size = UDim2.new(0, 80, 0, 38)
+PanicBtn.Position = UDim2.new(0.03, 0, 0.43, 0)
+PanicBtn.BackgroundColor3 = Color3.fromRGB(55, 10, 15)
+PanicBtn.Text = "PANIC"
+PanicBtn.Font = Enum.Font.GothamBold
+PanicBtn.TextSize = 13
+PanicBtn.TextColor3 = Color3.fromRGB(255, 85, 85)
+PanicBtn.ZIndex = 10
+PanicBtn.Parent = ScreenGui
+Instance.new("UICorner", PanicBtn).CornerRadius = UDim.new(0, 8)
+local PanicStroke = Instance.new("UIStroke", PanicBtn)
+PanicStroke.Color = Color3.fromRGB(255, 65, 65)
+PanicStroke.Thickness = 1.8
+
+-- Jendela Konsol Utama (Solid High-Contrast Top-Docked)
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 450, 0, 240)
+MainFrame.Position = UDim2.new(0.5, -225, 0, 10)
+MainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 14)
+MainFrame.BackgroundTransparency = 0.04
+MainFrame.Active = true
+MainFrame.ZIndex = 10
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+local MainStroke = Instance.new("UIStroke", MainFrame)
+MainStroke.Color = Color3.fromRGB(0, 255, 175)
+MainStroke.Thickness = 1.8
+
+-- Header Bar
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 28)
+Header.BackgroundColor3 = Color3.fromRGB(16, 26, 26)
+Header.BorderSizePixel = 0
+Header.ZIndex = 11
+Header.Parent = MainFrame
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -78, 1, 0)
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = ">_ AEROCK CMD v1.0 // ALL-IN-ONE TERMINAL"
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 12
+Title.TextColor3 = Color3.fromRGB(0, 255, 175)
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.ZIndex = 12
+Title.Parent = Header
+
+local HelpBtn = Instance.new("TextButton")
+HelpBtn.Size = UDim2.new(0, 32, 0, 22)
+HelpBtn.Position = UDim2.new(1, -68, 0, 3)
+HelpBtn.BackgroundColor3 = Color3.fromRGB(20, 48, 42)
+HelpBtn.Text = "?"
+HelpBtn.Font = Enum.Font.GothamBold
+HelpBtn.TextSize = 13
+HelpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+HelpBtn.ZIndex = 12
+HelpBtn.Parent = Header
+Instance.new("UICorner", HelpBtn).CornerRadius = UDim.new(0, 5)
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 28, 0, 22)
+MinBtn.Position = UDim2.new(1, -32, 0, 3)
+MinBtn.BackgroundColor3 = Color3.fromRGB(50, 16, 20)
+MinBtn.Text = "-"
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 14
+MinBtn.TextColor3 = Color3.fromRGB(255, 110, 110)
+MinBtn.ZIndex = 12
+MinBtn.Parent = Header
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 5)
+
+-- Area Output Log
+local LogScroll = Instance.new("ScrollingFrame")
+LogScroll.Size = UDim2.new(1, -14, 1, -98)
+LogScroll.Position = UDim2.new(0, 7, 0, 32)
+LogScroll.BackgroundColor3 = Color3.fromRGB(14, 16, 20)
+LogScroll.BackgroundTransparency = 0.15
+LogScroll.BorderSizePixel = 0
+LogScroll.ScrollBarThickness = 4
+LogScroll.ScrollBarImageColor3 = Color3.fromRGB(0, 255, 175)
+LogScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+LogScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+LogScroll.ZIndex = 11
+LogScroll.Parent = MainFrame
+Instance.new("UICorner", LogScroll).CornerRadius = UDim.new(0, 6)
+
+local LogList = Instance.new("UIListLayout", LogScroll)
+LogList.SortOrder = Enum.SortOrder.LayoutOrder
+LogList.Padding = UDim.new(0, 2)
+
+local LogPad = Instance.new("UIPadding", LogScroll)
+LogPad.PaddingLeft = UDim.new(0, 6)
+LogPad.PaddingTop = UDim.new(0, 4)
+
+-- Bar Sugesti Auto-Complete
+local SuggestBar = Instance.new("ScrollingFrame")
+SuggestBar.Size = UDim2.new(1, -14, 0, 24)
+SuggestBar.Position = UDim2.new(0, 7, 1, -61)
+SuggestBar.BackgroundTransparency = 1
+SuggestBar.BorderSizePixel = 0
+SuggestBar.ScrollBarThickness = 0
+SuggestBar.ScrollingDirection = Enum.ScrollingDirection.X
+SuggestBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+SuggestBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+SuggestBar.ZIndex = 11
+SuggestBar.Parent = MainFrame
+
+local SuggestList = Instance.new("UIListLayout", SuggestBar)
+SuggestList.FillDirection = Enum.FillDirection.Horizontal
+SuggestList.SortOrder = Enum.SortOrder.LayoutOrder
+SuggestList.Padding = UDim.new(0, 5)
+
+-- Kolom Input Command
+local InputBox = Instance.new("TextBox")
+InputBox.Size = UDim2.new(1, -14, 0, 28)
+InputBox.Position = UDim2.new(0, 7, 1, -33)
+InputBox.BackgroundColor3 = Color3.fromRGB(20, 26, 28)
+InputBox.Text = ""
+InputBox.PlaceholderText = "Ketik ; atau klik ? untuk melihat 27 command..."
+InputBox.PlaceholderColor3 = Color3.fromRGB(140, 175, 170)
+InputBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+InputBox.Font = Enum.Font.Code
+InputBox.TextSize = 12
+InputBox.TextXAlignment = Enum.TextXAlignment.Left
+InputBox.ClearTextOnFocus = false
+InputBox.ZIndex = 12
+InputBox.Parent = MainFrame
+Instance.new("UICorner", InputBox).CornerRadius = UDim.new(0, 6)
+Instance.new("UIPadding", InputBox).PaddingLeft = UDim.new(0, 8)
+local InputStroke = Instance.new("UIStroke", InputBox)
+InputStroke.Color = Color3.fromRGB(0, 180, 130)
+InputStroke.Thickness = 1
+
+-- Fungsi Draggable
+local function MakeDraggable(obj, handle)
+    handle = handle or obj
+    local dragging, dragInput, dragStart, startPos
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = obj.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    handle.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            obj.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+MakeDraggable(MainFrame, Header)
+MakeDraggable(SaveBtn)
+MakeDraggable(PanicBtn)
+
+-- ================================================================
+-- 3. FUNGSI HELPER & LOGGING
+-- ================================================================
+local function UpdateStatusUI()
+    if State.PanicActive then
+        MiniPill.Text = ">_ AEROCK CMD: PANIC LOCKDOWN!"
+        MiniPill.TextColor3 = Color3.fromRGB(255, 90, 90)
+        PillStroke.Color = Color3.fromRGB(255, 65, 65)
+        MainStroke.Color = Color3.fromRGB(255, 65, 65)
+    else
+        MiniPill.Text = string.format(">_ AEROCK CMD: SAFE | BLOCKED: %d", State.ThreatsBlocked)
+        MiniPill.TextColor3 = Color3.fromRGB(0, 255, 175)
+        PillStroke.Color = Color3.fromRGB(0, 255, 175)
+        MainStroke.Color = Color3.fromRGB(0, 255, 175)
+    end
+end
+
+local function Log(msg, color)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -8, 0, 0)
+    lbl.AutomaticSize = Enum.AutomaticSize.Y
+    lbl.BackgroundTransparency = 1
+    lbl.Text = "> " .. tostring(msg)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 11.5
+    lbl.TextColor3 = color or Color3.fromRGB(235, 245, 240)
+    lbl.TextStrokeTransparency = 0.65
+    lbl.TextWrapped = true
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 12
+    lbl.Parent = LogScroll
+
+    task.defer(function()
+        LogScroll.CanvasPosition = Vector2.new(0, LogScroll.AbsoluteCanvasSize.Y)
+    end)
+end
+
+local function FindPlayer(partial)
+    if not partial or partial == "" then return nil end
+    partial = partial:lower()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            if plr.Name:lower():sub(1, #partial) == partial or plr.DisplayName:lower():sub(1, #partial) == partial then
+                return plr
+            end
+        end
+    end
+    return nil
+end
+
+local function IsPlayerSuspect(plr)
+    if not plr or plr == LocalPlayer or Whitelist[plr.Name] or not plr.Character then return false, nil end
+    local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+    if not hum or not hrp then return false, nil end
+
+    local flags = {}
+    if hum.WalkSpeed > 24 then table.insert(flags, "Speed:" .. math.floor(hum.WalkSpeed)) end
+    if hum.JumpPower > 60 or hum.JumpHeight > 10 then table.insert(flags, "HighJump") end
+    if hrp.AssemblyAngularVelocity.Magnitude > 28 then table.insert(flags, "FlingSpin") end
+    if #flags > 0 then
+        return true, table.concat(flags, ", ")
+    end
+    return false, nil
+end
+
+-- ================================================================
+-- 4. LOGIKA PANIC, SAVEPOS & CHARACTER CLEANER
+-- ================================================================
+local function SaveSafePosition()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        State.SavedCFrame = hrp.CFrame
+        SaveBtn.Text = "SAVED!"
+        SaveBtn.BackgroundColor3 = Color3.fromRGB(0, 140, 95)
+        SaveBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        Log(string.format("[SAVEPOS] Titik aman disimpan: (%.0f, %.0f, %.0f)", hrp.Position.X, hrp.Position.Y, hrp.Position.Z), Color3.fromRGB(80, 255, 190))
+        task.delay(1.1, function()
+            SaveBtn.Text = "SAVEPOS"
+            SaveBtn.BackgroundColor3 = Color3.fromRGB(12, 24, 20)
+            SaveBtn.TextColor3 = Color3.fromRGB(0, 255, 175)
+        end)
+    end
+end
+
+local function CleanCharacter(char, hum)
+    if hum then
+        if State.AntiSit then hum.Sit = false end
+        hum.PlatformStand = false
+        if State.PanicActive and hum.Health < hum.MaxHealth then
+            hum.Health = hum.MaxHealth
+        end
+    end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            if State.AntiFreeze then part.Anchored = false end
+            if State.PanicActive then
+                part.AssemblyLinearVelocity = Vector3.zero
+                part.AssemblyAngularVelocity = Vector3.zero
+            end
+        elseif State.PanicActive and (part:IsA("BodyMover") or part:IsA("LinearVelocity") or part:IsA("AngularVelocity")) then
+            part:Destroy()
+        end
+    end
+end
+
+local function TriggerPanic()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    State.PanicActive = true
+    PanicBtn.BackgroundColor3 = Color3.fromRGB(220, 20, 40)
+    PanicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    PanicBtn.Text = "UNPANIC"
+    UpdateStatusUI()
+
+    -- Cek penyerang terdekat
+    local nearest = nil
+    local minDist = 35
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and not Whitelist[plr.Name] and plr.Character then
+            local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+            if tHrp then
+                local d = (tHrp.Position - hrp.Position).Magnitude
+                if d < minDist then
+                    minDist = d
+                    nearest = string.format("%s (%d studs)", plr.Name, math.floor(d))
+                end
+            end
+        end
+    end
+
+    if nearest then
+        State.LastAttacker = nearest
+        Log("[PANIC ALERT] Ancaman terdekat: " .. nearest, Color3.fromRGB(255, 95, 95))
+    end
+
+    CleanCharacter(char, hum)
+    if State.SavedCFrame then
+        hrp.CFrame = State.SavedCFrame + Vector3.new(0, 3, 0)
+        Log("[EVAC] Karakter dievakuasi ke titik ;savepos!", Color3.fromRGB(80, 255, 190))
+    else
+        hrp.CFrame = hrp.CFrame + Vector3.new(0, 120, 0)
+        Log("[EVAC] Belum ada ;savepos! Dinaikkan +120 studs.", Color3.fromRGB(255, 225, 90))
+    end
+end
+
+local function ReleasePanic()
+    State.PanicActive = false
+    PanicBtn.BackgroundColor3 = Color3.fromRGB(55, 10, 15)
+    PanicBtn.TextColor3 = Color3.fromRGB(255, 85, 85)
+    PanicBtn.Text = "PANIC"
+    AlertBorder.BackgroundTransparency = 1
+    BorderStroke.Transparency = 1
+    UpdateStatusUI()
+    Log("[SAFE] Mode PANIC dinonaktifkan.", Color3.fromRGB(110, 255, 160))
+end
+
+-- ================================================================
+-- 5. LOOP REAL-TIME (DEFENSE + AUTO-SCAN + XRAY + NOCLIP + GHOST)
+-- ================================================================
+local lastWarn = 0
+local lastScanTick = 0
+
+RunService.Stepped:Connect(function()
+    local char = LocalPlayer.Character
+    if not char then return end
+    if State.Noclip then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    CleanCharacter(char, hum)
+
+    -- Ghost Mode (Transparansi lokal)
+    if State.GhostMode then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+                p.LocalTransparencyModifier = 0.65
+            end
+        end
+    end
+
+    -- Simpan posisi pijakan aman otomatis
+    local voidHeight = workspace.FallenPartsDestroyHeight
+    if hrp.Position.Y > (voidHeight + 25) and hum.FloorMaterial ~= Enum.Material.Air and hrp.AssemblyLinearVelocity.Magnitude < 50 then
+        State.FallbackCFrame = hrp.CFrame
+    end
+
+    -- Mode PANIC Lockdown
+    if State.PanicActive then
+        State.AlertPulse += dt * 6
+        local alpha = (math.sin(State.AlertPulse) + 1) / 2
+        AlertBorder.BackgroundTransparency = 0.87 + (alpha * 0.09)
+        BorderStroke.Transparency = 0.1 + (alpha * 0.6)
+        if State.SavedCFrame and (hrp.Position - State.SavedCFrame.Position).Magnitude > 25 then
+            hrp.CFrame = State.SavedCFrame + Vector3.new(0, 3, 0)
+        end
+    else
+        -- Anti-Void
+        if State.AntiVoid and hrp.Position.Y <= (voidHeight + 10) then
+            local targetCF = State.SavedCFrame or State.FallbackCFrame
+            if targetCF then
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.CFrame = targetCF + Vector3.new(0, 3, 0)
+                if tick() - lastWarn > 2 then
+                    lastWarn = tick()
+                    State.ThreatsBlocked += 1
+                    UpdateStatusUI()
+                    Log("[CORAL-VOID] Jatuh ke Void diblokir!", Color3.fromRGB(0, 255, 220))
+                end
+            end
+        end
+
+        -- Anti-Fling
+        if State.AntiFling and (hrp.AssemblyLinearVelocity.Magnitude > 110 or hrp.AssemblyAngularVelocity.Magnitude > 50) then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            local targetCF = State.SavedCFrame or State.FallbackCFrame
+            if targetCF then hrp.CFrame = targetCF + Vector3.new(0, 2, 0) end
+            if tick() - lastWarn > 2 then
+                lastWarn = tick()
+                State.ThreatsBlocked += 1
+                UpdateStatusUI()
+                Log("[PP7-SHIELD] Serangan FLING dinetralkan!", Color3.fromRGB(255, 215, 80))
+            end
+        end
+
+        -- Anti-Attach & Blacklist Proximity Alert
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and not Whitelist[plr.Name] and plr.Character then
+                local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tHrp then
+                    local dist = (tHrp.Position - hrp.Position).Magnitude
+                    if State.AntiAttach and dist < 3.5 and (tHrp.AssemblyAngularVelocity.Magnitude > 25 or tHrp.AssemblyLinearVelocity.Magnitude > 80) then
+                        for _, part in ipairs(plr.Character:GetDescendants()) do
+                            if part:IsA("BasePart") then part.CanCollide = false end
+                        end
+                        hrp.CFrame = hrp.CFrame * CFrame.new(0, 0, -6)
+                        if tick() - lastWarn > 2.5 then
+                            lastWarn = tick()
+                            State.ThreatsBlocked += 1
+                            State.LastAttacker = plr.Name
+                            UpdateStatusUI()
+                            Log("[ANTI-ATTACH] Orbit/Attach dari " .. plr.Name .. " diblokir!", Color3.fromRGB(255, 95, 95))
+                        end
+                    elseif Blacklist[plr.Name] and dist < 25 and tick() - lastWarn > 4 then
+                        lastWarn = tick()
+                        Log("[BLACKLIST ALERT] Target " .. plr.Name .. " mendekat (" .. math.floor(dist) .. " studs)!", Color3.fromRGB(255, 110, 110))
+                    end
+                end
+            end
+        end
+    end
+
+    -- Auto-Scan & X-Ray Update setiap 1 detik
+    if tick() - lastScanTick > 1 then
+        lastScanTick = tick()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                local suspect, reason = IsPlayerSuspect(plr)
+                if State.AutoScan and suspect and not AlertedScripters[plr.Name] then
+                    AlertedScripters[plr.Name] = true
+                    Log("[AUTO-SCAN] " .. plr.Name .. " -> " .. reason, Color3.fromRGB(255, 95, 95))
+                end
+
+                if State.XrayEnabled then
+                    local hl = Highlights[plr.Name]
+                    if not hl or hl.Parent ~= plr.Character then
+                        if hl then hl:Destroy() end
+                        hl = Instance.new("Highlight")
+                        hl.FillTransparency = 0.7
+                        hl.OutlineTransparency = 0
+                        hl.Parent = plr.Character
+                        Highlights[plr.Name] = hl
+                    end
+                    if suspect or Blacklist[plr.Name] then
+                        hl.FillColor = Color3.fromRGB(255, 40, 40)
+                        hl.OutlineColor = Color3.fromRGB(255, 120, 120)
+                    elseif Whitelist[plr.Name] then
+                        hl.FillColor = Color3.fromRGB(0, 220, 255)
+                        hl.OutlineColor = Color3.fromRGB(150, 255, 255)
+                    else
+                        hl.FillColor = Color3.fromRGB(0, 255, 120)
+                        hl.OutlineColor = Color3.fromRGB(150, 255, 180)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- ================================================================
+-- 6. DEFINISI 27 COMMAND TERPADU
+-- ================================================================
+local Commands = {}
+
+local function ShowHelp()
+    Log("=== AEROCK CMD v1.0 (27 COMMANDS) ===", Color3.fromRGB(0, 255, 220))
+    for _, item in ipairs(CommandList) do
+        Log(string.format("[%s] %-11s : %s", item.cat, item.cmd, item.desc), Color3.fromRGB(210, 250, 235))
+    end
+    Log("=====================================", Color3.fromRGB(0, 255, 220))
+end
+
+Commands["help"] = ShowHelp
+
+Commands["status"] = function()
+    Log(string.format("DEF: Fling[%s] Void[%s] Attach[%s] Sit[%s] Freeze[%s]",
+        State.AntiFling and "ON" or "OFF", State.AntiVoid and "ON" or "OFF",
+        State.AntiAttach and "ON" or "OFF", State.AntiSit and "ON" or "OFF",
+        State.AntiFreeze and "ON" or "OFF"), Color3.fromRGB(0, 255, 220))
+    Log(string.format("RCN/UTL: AutoScan[%s] XRay[%s] Ghost[%s] Noclip[%s] Blocked:%d",
+        State.AutoScan and "ON" or "OFF", State.XrayEnabled and "ON" or "OFF",
+        State.GhostMode and "ON" or "OFF", State.Noclip and "ON" or "OFF",
+        State.ThreatsBlocked), Color3.fromRGB(160, 255, 180))
+end
+
+Commands["protect"] = function(args)
+    local m = args[1] and args[1]:lower()
+    local val = (m == "on")
+    if m == "on" or m == "off" then
+        State.AntiFling, State.AntiVoid, State.AntiAttach, State.AntiSit, State.AntiFreeze = val, val, val, val, val
+        Log("[SYSTEM] Semua 5 modul proteksi: " .. (val and "AKTIF" or "NONAKTIF"), val and Color3.fromRGB(0, 255, 150) or Color3.fromRGB(255, 110, 110))
+    else
+        Log("Gunakan: ;protect on atau ;protect off", Color3.fromRGB(255, 220, 80))
+    end
+end
+
+Commands["antifling"]  = function() State.AntiFling = not State.AntiFling; Log("Anti-Fling: " .. (State.AntiFling and "ON" or "OFF")) end
+Commands["antivoid"]   = function() State.AntiVoid = not State.AntiVoid; Log("Anti-Void: " .. (State.AntiVoid and "ON" or "OFF")) end
+Commands["antiattach"] = function() State.AntiAttach = not State.AntiAttach; Log("Anti-Attach: " .. (State.AntiAttach and "ON" or "OFF")) end
+Commands["antisit"]    = function() State.AntiSit = not State.AntiSit; Log("Anti-Sit: " .. (State.AntiSit and "ON" or "OFF")) end
+Commands["antifreeze"] = function() State.AntiFreeze = not State.AntiFreeze; Log("Anti-Freeze: " .. (State.AntiFreeze and "ON" or "OFF")) end
+
+Commands["savepos"]  = SaveSafePosition
+Commands["panic"]    = TriggerPanic
+Commands["unpanic"]  = ReleasePanic
+Commands["attacker"] = function() Log("[TRACKER] Penyerang terakhir: " .. State.LastAttacker, Color3.fromRGB(255, 100, 100)) end
+
+Commands["scan"] = function()
+    Log("[PP7-SCAN] Memindai seluruh pemain...", Color3.fromRGB(0, 255, 220))
+    local count = 0
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local suspect, reason = IsPlayerSuspect(plr)
+        if suspect then
+            count += 1
+            Log("[ALERT] " .. plr.Name .. " -> " .. reason, Color3.fromRGB(255, 95, 95))
+        end
+    end
+    if count == 0 then Log("[CLEAN] Tidak ada anomali terdeteksi.", Color3.fromRGB(80, 255, 170)) end
+end
+
+Commands["autoscan"] = function()
+    State.AutoScan = not State.AutoScan
+    table.clear(AlertedScripters)
+    Log("Auto-Scan Real-Time: " .. (State.AutoScan and "AKTIF" or "NONAKTIF"), Color3.fromRGB(0, 255, 220))
+end
+
+Commands["xray"] = function()
+    State.XrayEnabled = not State.XrayEnabled
+    if not State.XrayEnabled then
+        for _, hl in pairs(Highlights) do if hl then hl:Destroy() end end
+        table.clear(Highlights)
+    end
+    Log("X-Ray Scripter ESP: " .. (State.XrayEnabled and "AKTIF" or "NONAKTIF"), Color3.fromRGB(0, 255, 220))
+end
+
+Commands["inspect"] = function(args)
+    local target = FindPlayer(args[1])
+    if not target or not target.Character then Log("Target tidak ditemukan. Contoh: ;inspect budi", Color3.fromRGB(255, 110, 110)) return end
+    local hum = target.Character:FindFirstChildOfClass("Humanoid")
+    local tHrp = target.Character:FindFirstChild("HumanoidRootPart")
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local dist = (tHrp and myHrp) and math.floor((tHrp.Position - myHrp.Position).Magnitude) or 0
+    local tools = {}
+    for _, item in ipairs(target.Backpack:GetChildren()) do if item:IsA("Tool") then table.insert(tools, item.Name) end end
+    for _, item in ipairs(target.Character:GetChildren()) do if item:IsA("Tool") then table.insert(tools, item.Name .. "[Equipped]") end end
+    Log(string.format("[INSPECT %s] HP:%d | WS:%d | JP:%d | Jarak:%d studs",
+        target.Name, hum and math.floor(hum.Health) or 0, hum and math.floor(hum.WalkSpeed) or 0,
+        hum and math.floor(hum.JumpPower) or 0, dist), Color3.fromRGB(0, 255, 220))
+    Log("Tools: " .. (#tools > 0 and table.concat(tools, ", ") or "Tidak ada"), Color3.fromRGB(200, 230, 255))
+end
+
+Commands["spectate"] = function(args)
+    local target = FindPlayer(args[1])
+    if target and target.Character and target.Character:FindFirstChildOfClass("Humanoid") then
+        workspace.CurrentCamera.CameraSubject = target.Character:FindFirstChildOfClass("Humanoid")
+        State.SpectatingPlayer = target.Name
+        Log("[SPECTATE] Memantau kamera: " .. target.Name .. " (Ketik ;unspectate untuk balik)", Color3.fromRGB(0, 255, 220))
+    else
+        Log("Pemain tidak ditemukan. Contoh: ;spectate budi", Color3.fromRGB(255, 110, 110))
+    end
+end
+
+Commands["unspectate"] = function()
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then workspace.CurrentCamera.CameraSubject = hum end
+    State.SpectatingPlayer = nil
+    Log("[SPECTATE] Kamera kembali ke karakter sendiri.")
+end
+
+Commands["wl"] = function(args)
+    local t = FindPlayer(args[1])
+    if t then Whitelist[t.Name] = true; Blacklist[t.Name] = nil; Log("[WL] " .. t.Name .. " masuk Whitelist.", Color3.fromRGB(80, 255, 180))
+    else Log("Pemain tidak ditemukan.", Color3.fromRGB(255, 110, 110)) end
+end
+
+Commands["unwl"] = function(args)
+    local t = FindPlayer(args[1])
+    if t and Whitelist[t.Name] then Whitelist[t.Name] = nil; Log("[WL] " .. t.Name .. " dihapus dari Whitelist.")
+    else Log("Tidak ada di Whitelist.", Color3.fromRGB(255, 110, 110)) end
+end
+
+Commands["bl"] = function(args)
+    local t = FindPlayer(args[1])
+    if t then Blacklist[t.Name] = true; Whitelist[t.Name] = nil; Log("[BL] " .. t.Name .. " ditandai di Blacklist!", Color3.fromRGB(255, 95, 95))
+    else Log("Pemain tidak ditemukan.", Color3.fromRGB(255, 110, 110)) end
+end
+
+Commands["unbl"] = function(args)
+    local t = FindPlayer(args[1])
+    if t and Blacklist[t.Name] then Blacklist[t.Name] = nil; Log("[BL] " .. t.Name .. " dihapus dari Blacklist.")
+    else Log("Tidak ada di Blacklist.", Color3.fromRGB(255, 110, 110)) end
+end
+
+Commands["ghost"] = function()
+    State.GhostMode = not State.GhostMode
+    if not State.GhostMode and LocalPlayer.Character then
+        for _, p in ipairs(LocalPlayer.Character:GetDescendants()) do
+            if p:IsA("BasePart") then p.LocalTransparencyModifier = 0 end
+        end
+    end
+    Log("Ghost Mode (Local): " .. (State.GhostMode and "AKTIF" or "NONAKTIF"))
+end
+
+Commands["noclip"] = function()
+    State.Noclip = not State.Noclip
+    Log("Noclip: " .. (State.Noclip and "AKTIF" or "NONAKTIF"))
+end
+
+Commands["ws"] = function(args)
+    local val = tonumber(args[1]) or 16
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then hum.WalkSpeed = val; Log("WalkSpeed diatur ke: " .. val) end
+end
+
+Commands["jp"] = function(args)
+    local val = tonumber(args[1]) or 50
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then hum.UseJumpPower = true; hum.JumpPower = val; Log("JumpPower diatur ke: " .. val) end
+end
+
+Commands["tp"] = function(args)
+    local t = FindPlayer(args[1])
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local tHrp = t and t.Character and t.Character:FindFirstChild("HumanoidRootPart")
+    if myHrp and tHrp then
+        myHrp.CFrame = tHrp.CFrame * CFrame.new(0, 2, 3)
+        Log("[TP] Berpindah ke: " .. t.Name, Color3.fromRGB(80, 255, 180))
+    else
+        Log("Target TP tidak ditemukan.", Color3.fromRGB(255, 110, 110))
+    end
+end
+
+Commands["rejoin"] = function()
+    Log("[SYSTEM] Melakukan Rejoin server...", Color3.fromRGB(255, 220, 80))
+    TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+end
+
+Commands["clear"] = function()
+    for _, c in ipairs(LogScroll:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end
+    Log("Log dibersihkan.")
+end
+
+-- ================================================================
+-- 7. AUTO-COMPLETE SUGESTI & EVENT TOMBOL
+-- ================================================================
+local needArgCmds = {[";wl"]=true, [";unwl"]=true, [";bl"]=true, [";unbl"]=true, [";inspect"]=true, [";spectate"]=true, [";tp"]=true, [";ws"]=true, [";jp"]=true, [";protect"]=true}
+
+local function UpdateSuggestions(query)
+    for _, child in ipairs(SuggestBar:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+    local q = query:lower()
+    for _, item in ipairs(CommandList) do
+        if q == "" or item.cmd:sub(1, #q) == q then
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(0, 0, 1, 0)
+            btn.AutomaticSize = Enum.AutomaticSize.X
+            btn.BackgroundColor3 = Color3.fromRGB(18, 36, 34)
+            btn.Text = "  " .. item.cmd .. "  "
+            btn.Font = Enum.Font.Code
+            btn.TextSize = 11
+            btn.TextColor3 = Color3.fromRGB(0, 255, 185)
+            btn.ZIndex = 12
+            btn.Parent = SuggestBar
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+            btn.MouseButton1Click:Connect(function()
+                if needArgCmds[item.cmd] then
+                    InputBox.Text = item.cmd .. " "
+                    InputBox:CaptureFocus()
+                else
+                    InputBox.Text = ""
+                    Log(item.cmd, Color3.fromRGB(255, 255, 255))
+                    local key = item.cmd:sub(2)
+                    if Commands[key] then Commands[key]({}) end
+                end
+            end)
+        end
+    end
+end
+
+InputBox:GetPropertyChangedSignal("Text"):Connect(function()
+    UpdateSuggestions(InputBox.Text)
+end)
+
+InputBox.FocusLost:Connect(function(enterPressed)
+    if not enterPressed then return end
+    local raw = InputBox.Text
+    InputBox.Text = ""
+    UpdateSuggestions("")
+    if raw == "" then return end
+
+    Log(raw, Color3.fromRGB(255, 255, 255))
+    if raw:sub(1, #Prefix) ~= Prefix then
+        Log("Gunakan prefix ';' atau klik tombol ? di kanan atas.", Color3.fromRGB(255, 220, 80))
+        return
+    end
+
+    local parts = raw:sub(#Prefix + 1):split(" ")
+    local cmdName = parts[1] and parts[1]:lower()
+    table.remove(parts, 1)
+
+    if Commands[cmdName] then
+        Commands[cmdName](parts)
+    else
+        Log("Command '" .. tostring(cmdName) .. "' tidak dikenal. Ketik ;help", Color3.fromRGB(255, 95, 95))
+    end
+end)
+
+SaveBtn.MouseButton1Click:Connect(SaveSafePosition)
+PanicBtn.MouseButton1Click:Connect(function()
+    if State.PanicActive then ReleasePanic() else TriggerPanic() end
+end)
+HelpBtn.MouseButton1Click:Connect(ShowHelp)
+MinBtn.MouseButton1Click:Connect(function() MainFrame.Visible = false; MiniPill.Visible = true end)
+MiniPill.MouseButton1Click:Connect(function() MiniPill.Visible = false; MainFrame.Visible = true end)
+
+UpdateSuggestions("")
+Log("AEROCK COMMAND v1.0 [ALL-IN-ONE] AKTIF!", Color3.fromRGB(0, 255, 185))
+Log("PP7 x ROCKYLAB x CORALPROTECT // 27 Commands Ready.", Color3.fromRGB(160, 240, 220))
+ShowHelp()
